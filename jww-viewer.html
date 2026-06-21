@@ -1,0 +1,814 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>JWW Viewer</title>
+<style>
+  :root{
+    --bg: #15181c;
+    --panel: #1d2127;
+    --panel-border: #2a2f37;
+    --ink: #e8ebef;
+    --ink-dim: #8b94a3;
+    --accent: #5ec8c0;
+    --accent-soft: rgba(94,200,192,0.14);
+    --warn: #e0a256;
+    --danger: #e3725f;
+    --grid: #232830;
+  }
+  *{box-sizing:border-box;}
+  html,body{
+    margin:0; height:100%; overflow:hidden;
+    background:var(--bg); color:var(--ink);
+    font-family:-apple-system, "Hiragino Sans", "Hiragino Kaku Gothic ProN", system-ui, sans-serif;
+    -webkit-font-smoothing:antialiased;
+  }
+  #app{position:fixed; inset:0; display:flex; flex-direction:column;}
+
+  header{
+    display:flex; align-items:center; gap:10px;
+    padding: calc(8px + env(safe-area-inset-top)) 14px 8px 14px;
+    background:var(--panel); border-bottom:1px solid var(--panel-border);
+    flex-shrink:0; z-index:5;
+  }
+  header h1{
+    font-size:14px; font-weight:650; letter-spacing:.02em; margin:0;
+    color:var(--ink); white-space:nowrap;
+  }
+  header h1 span{color:var(--accent);}
+  .fname{
+    font-size:12px; color:var(--ink-dim); overflow:hidden; text-overflow:ellipsis;
+    white-space:nowrap; flex:1; min-width:0;
+  }
+  .btn{
+    appearance:none; border:1px solid var(--panel-border); background:#262b33;
+    color:var(--ink); font-size:12.5px; padding:7px 12px; border-radius:8px;
+    cursor:pointer; white-space:nowrap; font-weight:550;
+  }
+  .btn:active{background:#2f3540;}
+  .btn.primary{background:var(--accent); color:#0d2724; border-color:var(--accent);}
+  .btn.primary:active{filter:brightness(0.92);}
+  input[type=file]{display:none;}
+
+  #stage{position:relative; flex:1; min-height:0; background:
+    linear-gradient(var(--grid) 1px, transparent 1px) 0 0/28px 28px,
+    linear-gradient(90deg, var(--grid) 1px, transparent 1px) 0 0/28px 28px,
+    var(--bg);
+  }
+  canvas{position:absolute; inset:0; touch-action:none;}
+
+  #drop{
+    position:absolute; inset:0; display:flex; align-items:center; justify-content:center;
+    flex-direction:column; gap:14px; padding:24px; text-align:center;
+  }
+  #drop .icon{
+    width:64px; height:64px; border-radius:16px; background:var(--accent-soft);
+    display:flex; align-items:center; justify-content:center;
+  }
+  #drop h2{font-size:17px; margin:0; font-weight:650;}
+  #drop p{font-size:13px; color:var(--ink-dim); margin:0; max-width:320px; line-height:1.6;}
+  #drop.hidden{display:none;}
+  #drop.dragover{background:var(--accent-soft);}
+
+  #hud{
+    position:absolute; left:10px; bottom:10px; z-index:4;
+    background:rgba(29,33,39,0.88); border:1px solid var(--panel-border);
+    border-radius:10px; padding:8px 12px; font-size:11px; color:var(--ink-dim);
+    line-height:1.7; backdrop-filter:blur(6px); max-width:220px;
+  }
+  #hud b{color:var(--ink); font-weight:600;}
+  #hud.hidden{display:none;}
+
+  #zoomctl{
+    position:absolute; right:10px; bottom:10px; z-index:4;
+    display:flex; flex-direction:column; gap:6px;
+  }
+  #zoomctl button{
+    width:38px; height:38px; border-radius:10px; border:1px solid var(--panel-border);
+    background:rgba(29,33,39,0.88); color:var(--ink); font-size:18px; backdrop-filter:blur(6px);
+  }
+  #zoomctl.hidden{display:none;}
+
+  #err{
+    position:absolute; left:50%; top:14px; transform:translateX(-50%); z-index:6;
+    background:#2a1e1c; border:1px solid var(--danger); color:#f2c4ba;
+    font-size:12.5px; padding:10px 14px; border-radius:9px; max-width:88%;
+    display:none;
+  }
+  #err.show{display:block;}
+
+  #loading{
+    position:absolute; inset:0; display:none; align-items:center; justify-content:center;
+    background:rgba(21,24,28,0.55); z-index:7; font-size:13px; color:var(--ink-dim);
+  }
+  #loading.show{display:flex;}
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <h1>JWW <span>Viewer</span></h1>
+    <div class="fname" id="fname"></div>
+    <button class="btn" id="btnFit" style="display:none;">全体表示</button>
+    <button class="btn" id="btnOpenAgain" style="display:none;">別のファイル</button>
+    <button class="btn primary" id="btnOpen">JWWを開く</button>
+    <input type="file" id="fileInput" accept=".jww,.jwc">
+  </header>
+
+  <div id="stage">
+    <canvas id="cv"></canvas>
+
+    <div id="drop">
+      <div class="icon">
+        <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#5ec8c0" stroke-width="1.6">
+          <path d="M4 14.5V18a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3.5" stroke-linecap="round"/>
+          <path d="M12 14V4M12 4l-3.5 3.5M12 4l3.5 3.5" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+      </div>
+      <h2>JWWファイルをここに</h2>
+      <p>Jw_cadの図面データ(.jww)をブラウザだけで解析して表示します。ファイルはどこにも送信されず、この画面の中だけで処理されます。</p>
+    </div>
+
+    <div id="hud" class="hidden"></div>
+    <div id="zoomctl" class="hidden">
+      <button id="zin">+</button>
+      <button id="zout">−</button>
+    </div>
+    <div id="err"></div>
+    <div id="loading">解析中…</div>
+  </div>
+</div>
+
+<script>
+"use strict";
+
+/* =========================================================================
+ * JWW (Jw_cad) binary format reader
+ * Ported from LibreCAD's jwwlib (GPLv3) C++ implementation:
+ *   https://github.com/LibreCAD/LibreCAD/tree/master/libraries/jwwlib
+ * This is an independent re-implementation in JavaScript, following the
+ * same field layout documented in jwwlib's jwdatafmt(_en).txt and
+ * jwwdoc.h / jwwdoc.cpp, in order to parse the binary structure client-side.
+ * ========================================================================= */
+
+class ByteReader {
+  constructor(buf) {
+    this.dv = new DataView(buf);
+    this.pos = 0;
+    this.len = buf.byteLength;
+    this.sjisDecoder = null;
+    try { this.sjisDecoder = new TextDecoder("shift-jis"); } catch (e) { this.sjisDecoder = null; }
+  }
+  eof() { return this.pos >= this.len; }
+  remain() { return this.len - this.pos; }
+  u8() { const v = this.dv.getUint8(this.pos); this.pos += 1; return v; }
+  u16() { const v = this.dv.getUint16(this.pos, true); this.pos += 2; return v; }
+  u32() { const v = this.dv.getUint32(this.pos, true); this.pos += 4; return v; }
+  f64() { const v = this.dv.getFloat64(this.pos, true); this.pos += 8; return v; }
+  skip(n) { this.pos += n; }
+  bytes(n) {
+    const out = new Uint8Array(this.dv.buffer, this.pos, n);
+    this.pos += n;
+    return out;
+  }
+  // raw fixed-length string (used for the 8-byte "JwwData." signature)
+  rawString(n) {
+    const b = this.bytes(n);
+    let s = "";
+    for (let i = 0; i < b.length; i++) s += String.fromCharCode(b[i]);
+    return s;
+  }
+  decodeSjis(bytesArr) {
+    if (this.sjisDecoder) {
+      try { return this.sjisDecoder.decode(bytesArr).replace(/\u0000+$/,""); } catch (e) {}
+    }
+    // fallback: latin1-ish, better than nothing
+    let s = "";
+    for (let i = 0; i < bytesArr.length; i++) s += String.fromCharCode(bytesArr[i]);
+    return s;
+  }
+  // JWWDocument::ReadString() equivalent (BYTE len, or 0xFF + WORD len)
+  readPString() {
+    const bt = this.u8();
+    if (bt === 0) return "";
+    let n;
+    if (bt !== 0xFF) n = bt;
+    else n = this.u16();
+    if (n === 0) return "";
+    const b = this.bytes(n);
+    return this.decodeSjis(b);
+  }
+}
+
+const PEN_COLORS = [
+  "#9aa3b0", // 0 background-ish / unspecified -> light gray for visibility on dark canvas
+  "#e8ebef", // 1 white/black main line -> light for dark bg
+  "#7fd3ff", // 2
+  "#8fe39a", // 3
+  "#e3d36a", // 4
+  "#e39a6a", // 5
+  "#e37fae", // 6
+  "#b98fe3", // 7
+  "#6ad6c4", // 8
+  "#7c8696", // 9 gray
+];
+function penColor(n) { return PEN_COLORS[n % PEN_COLORS.length] || PEN_COLORS[1]; }
+
+class JWWParser {
+  constructor(buf) {
+    this.r = new ByteReader(buf);
+    this.version = 0;
+    this.entities = []; // {type, ...}
+    this.classByIndex = new Map(); // index -> class name string
+    this.counter = 1;
+    this.bounds = null;
+  }
+
+  expand(x, y) {
+    if (!isFinite(x) || !isFinite(y)) return;
+    if (!this.bounds) this.bounds = { minX: x, minY: y, maxX: x, maxY: y };
+    else {
+      if (x < this.bounds.minX) this.bounds.minX = x;
+      if (y < this.bounds.minY) this.bounds.minY = y;
+      if (x > this.bounds.maxX) this.bounds.maxX = x;
+      if (y > this.bounds.maxY) this.bounds.maxY = y;
+    }
+  }
+
+  readCommon() {
+    const r = this.r;
+    const lGroup = r.u32();
+    const penStyle = r.u8();
+    const penColor = r.u16();
+    let penWidth = 1;
+    if (this.version >= 351) penWidth = r.u16();
+    const layer = r.u16();
+    const glayer = r.u16();
+    const sFlg = r.u16();
+    return { lGroup, penStyle, penColor, penWidth, layer, glayer, sFlg };
+  }
+
+  readSen() {
+    const c = this.readCommon();
+    const r = this.r;
+    const sx = r.f64(), sy = r.f64(), ex = r.f64(), ey = r.f64();
+    this.expand(sx, sy); this.expand(ex, ey);
+    return { type: "sen", c, sx, sy, ex, ey };
+  }
+
+  readEnko() {
+    const c = this.readCommon();
+    const r = this.r;
+    const cx = r.f64(), cy = r.f64();
+    const radius = r.f64();
+    const startAng = r.f64();
+    const arcAng = r.f64();
+    const tilt = r.f64();
+    const flat = r.f64();
+    const fullCircle = r.u32();
+    this.expand(cx - radius, cy - radius);
+    this.expand(cx + radius, cy + radius);
+    return { type: "enko", c, cx, cy, radius, startAng, arcAng, tilt, flat, fullCircle };
+  }
+
+  readTen() {
+    const c = this.readCommon();
+    const r = this.r;
+    const x = r.f64(), y = r.f64();
+    const kariten = r.u32();
+    let code = 0, rotAng = 0, scale = 1;
+    if (c.penStyle === 100) {
+      code = r.u32();
+      rotAng = r.f64();
+      scale = r.f64();
+    }
+    this.expand(x, y);
+    return { type: "ten", c, x, y, kariten, code, rotAng, scale };
+  }
+
+  readMoji() {
+    const c = this.readCommon();
+    const r = this.r;
+    const sx = r.f64(), sy = r.f64(), ex = r.f64(), ey = r.f64();
+    const mojiShu = r.u32();
+    const sizeX = r.f64(), sizeY = r.f64();
+    const kankaku = r.f64();
+    const kakudo = r.f64();
+    const fontName = r.readPString();
+    const text = r.readPString();
+    this.expand(sx, sy); this.expand(ex, ey);
+    return { type: "moji", c, sx, sy, ex, ey, mojiShu, sizeX, sizeY, kankaku, kakudo, fontName, text };
+  }
+
+  readSolid() {
+    const c = this.readCommon();
+    const r = this.r;
+    const x1 = r.f64(), y1 = r.f64();
+    const x4 = r.f64(), y4 = r.f64();
+    const x2 = r.f64(), y2 = r.f64();
+    const x3 = r.f64(), y3 = r.f64();
+    let rgb = null;
+    if (c.penColor === 10) rgb = r.u32();
+    [[x1,y1],[x2,y2],[x3,y3],[x4,y4]].forEach(([x,y]) => this.expand(x,y));
+    return { type: "solid", c, pts: [[x1,y1],[x2,y2],[x3,y3],[x4,y4]], rgb };
+  }
+
+  readBlock() {
+    const c = this.readCommon();
+    const r = this.r;
+    const x = r.f64(), y = r.f64();
+    const scaleX = r.f64(), scaleY = r.f64();
+    const rot = r.f64();
+    const listNo = r.u32();
+    this.expand(x, y);
+    return { type: "block", c, x, y, scaleX, scaleY, rot, listNo };
+  }
+
+  readList() {
+    const c = this.readCommon();
+    const r = this.r;
+    const number = r.u32();
+    const reffered = r.u32();
+    const time = r.u32();
+    const name = r.readPString();
+    return { type: "list", c, number, reffered, time, name };
+  }
+
+  readSunpou() {
+    const c = this.readCommon();
+    const sen = this.readSen();
+    const moji = this.readMoji();
+    let extra = null;
+    if (this.version >= 420) {
+      const sxfMode = this.r.u16();
+      const senHo1 = this.readSen();
+      const senHo2 = this.readSen();
+      const ten1 = this.readTen();
+      const ten2 = this.readTen();
+      const tenHo1 = this.readTen();
+      const tenHo2 = this.readTen();
+      extra = { sxfMode, senHo1, senHo2, ten1, ten2, tenHo1, tenHo2 };
+    }
+    return { type: "sunpou", c, sen, moji, extra };
+  }
+
+  readHeader() {
+    const r = this.r;
+    const sig = r.rawString(8);
+    if (sig !== "JwwData.") throw new Error("JWWファイルの署名(JwwData.)が見つかりません。対応していない形式か、ファイルが壊れている可能性があります。");
+    const ver = r.u32();
+    this.version = ver;
+    if (!(ver === 230 || ver >= 300)) {
+      // Older formats (<2.30 ish) aren't covered by this implementation.
+      throw new Error("このJWWのバージョン(内部Ver." + ver + ")は未対応です。Jw_cadで一度保存し直すと読める場合があります。");
+    }
+    this.memo = r.readPString();
+    this.zumen = r.u32();
+    r.u32(); // writeGLay
+    for (let i = 0; i < 16; i++) {
+      r.u32(); r.u32(); r.f64(); r.u32();
+      for (let j = 0; j < 16; j++) { r.u32(); r.u32(); }
+    }
+    for (let i = 0; i < 14; i++) r.u32(); // dummy
+    r.u32(); r.u32(); r.u32(); r.u32(); r.u32(); // sunpou1-5
+    r.u32(); // dummy1
+    r.u32(); // maxDrawWid
+    r.f64(); r.f64(); // prt genten
+    r.f64(); // prt bairitsu
+    r.u32(); // prt90kaiten
+    r.u32(); // memoriMode
+    r.f64(); // memoriHyoujiMin
+    r.f64(); r.f64(); // memori X,Y
+    r.f64(); r.f64(); // memori kijunten
+    this.layerNames = [];
+    for (let i = 0; i < 16; i++) {
+      const grp = [];
+      for (let j = 0; j < 16; j++) grp.push(r.readPString());
+      this.layerNames.push(grp);
+    }
+    this.layerGroupNames = [];
+    for (let i = 0; i < 16; i++) this.layerGroupNames.push(r.readPString());
+    r.f64(); r.f64(); r.u32(); r.f64(); // kage
+    if (ver >= 300) { r.f64(); r.f64(); } // tenkuu zu
+    r.u32(); // mmTani3D
+    r.f64(); r.f64(); r.f64(); // bairitsu + genten xy
+    r.f64(); r.f64(); r.f64(); // hanni bairitsu + genten xy
+    if (ver >= 300) {
+      for (let n = 1; n <= 8; n++) { r.f64(); r.f64(); r.f64(); r.u32(); }
+    } else {
+      for (let n = 1; n <= 4; n++) { r.f64(); r.f64(); r.f64(); }
+    }
+    if (ver >= 300) {
+      r.f64(); r.f64(); r.f64(); r.u32(); r.f64(); r.f64(); r.f64(); r.u32();
+    }
+    for (let i = 0; i <= 9; i++) r.f64(); // fukusen suuchi
+    r.f64(); // ryougawa fukusen tomede
+    for (let i = 0; i <= 9; i++) { r.u32(); r.u32(); } // pen color/width
+    for (let i = 0; i <= 9; i++) { r.u32(); r.u32(); r.f64(); } // prt pen
+    for (let i = 2; i <= 9; i++) { r.u32(); r.u32(); r.u32(); r.u32(); } // ltype1
+    for (let i = 11; i <= 15; i++) { r.u32(); r.u32(); r.u32(); r.u32(); r.u32(); } // ltype2
+    for (let i = 16; i <= 19; i++) { r.u32(); r.u32(); r.u32(); r.u32(); } // ltype3
+    r.u32(); r.u32(); // drawGamenTen, drawPrtTen
+    r.u32(); // bitmapFirstDraw
+    r.u32(); r.u32(); // gyakuDraw, gyakuSearch
+    r.u32(); r.u32(); r.u32(); // colorPrint, layJunPrint, colJunPrint
+    r.u32(); r.u32(); r.u32(); // prtRenzoku, prtKyoutsuuGray, prtDispOnlyNonDraw
+    r.u32(); // drawTime
+    r.u32(); // eyeInit
+    r.u32(); r.u32(); r.u32(); // eye H ichi 1-3
+    r.f64(); r.f64(); // eye Z/Y ichi 1
+    r.f64(); r.f64(); // eye Z/Y ichi 2
+    r.f64(); // eye V ichi 3
+    r.f64(); // senNagasaSunpou
+    r.f64(); r.f64(); // boxSunpou X,Y
+    r.f64(); // enHankeiSunpou
+    r.u32(); r.u32(); // solidNinniColor, solidColor(RGB)
+    if (ver >= 420) {
+      for (let n = 0; n <= 256; n++) { r.u32(); r.u32(); }
+      for (let n = 0; n <= 256; n++) { r.readPString(); r.u32(); r.u32(); r.f64(); }
+      for (let n = 0; n <= 32; n++) { r.u32(); r.u32(); r.u32(); r.u32(); }
+      for (let n = 0; n <= 32; n++) { r.readPString(); r.u32(); for (let j = 1; j <= 10; j++) r.f64(); }
+    }
+    for (let i = 1; i <= 10; i++) { r.f64(); r.f64(); r.f64(); r.u32(); } // moji 1-10
+    r.f64(); r.f64(); r.f64(); r.u32(); r.u32(); // write moji size/kankaku/color/shu
+    r.f64(); r.f64(); // moji seiri gyoukan/suu
+    r.u32(); // mojiKijunZureOn
+    r.f64(); r.f64(); r.f64(); // moji kijun zure X 0-2
+    r.f64(); r.f64(); r.f64(); // moji kijun zure Y 0-2
+  }
+
+  parse() {
+    this.readHeader();
+    const r = this.r;
+
+    // peek possible 0xFFFF marker right after header (seen in jwwlib's Read())
+    {
+      const save = r.pos;
+      const wd = r.u16();
+      if (wd === 0xFFFF) {
+        r.u32(); // dw, discarded (mirrors original logic)
+      } else {
+        r.pos = save;
+      }
+    }
+
+    let i = this.counter;
+    let guardCount = 0;
+    const guardMax = 5000000;
+
+    while (!r.eof() && guardCount < guardMax) {
+      guardCount++;
+      if (r.remain() < 2) break;
+      const wd = r.u16();
+      let j = null;
+
+      if (wd === 0x0000) {
+        continue;
+      } else if (wd === 0xFFFF) {
+        if (r.remain() < 4) break;
+        r.u16(); // objCode (unused)
+        const nameLen = r.u16();
+        if (nameLen > r.remain()) break;
+        const nameBytes = r.bytes(nameLen);
+        let name = "";
+        for (let k = 0; k < nameBytes.length; k++) name += String.fromCharCode(nameBytes[k]);
+        this.classByIndex.set(i, name);
+        j = i;
+        i++;
+      } else if (wd === 0xFF7F || wd === 0x7FFF) {
+        if (r.remain() < 4) break;
+        const dw = r.u32();
+        j = dw & 0x7FFFFFFF;
+      } else if (wd & 0x8000) {
+        j = wd & 0x7FFF;
+      } else {
+        j = 0;
+      }
+
+      const className = j === null ? "" : (this.classByIndex.get(j) || "");
+      if (!className) continue;
+
+      try {
+        switch (className) {
+          case "CDataSen": this.entities.push(this.readSen()); break;
+          case "CDataEnko": this.entities.push(this.readEnko()); break;
+          case "CDataTen": this.entities.push(this.readTen()); break;
+          case "CDataMoji": this.entities.push(this.readMoji()); break;
+          case "CDataSolid": this.entities.push(this.readSolid()); break;
+          case "CDataBlock": this.entities.push(this.readBlock()); break;
+          case "CDataSunpou": this.entities.push(this.readSunpou()); break;
+          case "CDataList": this.entities.push(this.readList()); break;
+          default:
+            // Unknown class name encountered: we cannot know its byte length,
+            // so we must stop here rather than risk misreading the rest.
+            throw new Error("UNKNOWN_CLASS:" + className);
+        }
+      } catch (e) {
+        // Stop gracefully — keep whatever was parsed so far.
+        this._stopReason = (e && e.message) || String(e);
+        break;
+      }
+      i++;
+    }
+    this.counter = i;
+    return this;
+  }
+}
+
+/* ===================== Renderer ===================== */
+
+const cv = document.getElementById("cv");
+const ctx = cv.getContext("2d");
+const stage = document.getElementById("stage");
+const dropEl = document.getElementById("drop");
+const hud = document.getElementById("hud");
+const zoomctl = document.getElementById("zoomctl");
+const errEl = document.getElementById("err");
+const loadingEl = document.getElementById("loading");
+const fnameEl = document.getElementById("fname");
+const btnFit = document.getElementById("btnFit");
+const btnOpen = document.getElementById("btnOpen");
+const btnOpenAgain = document.getElementById("btnOpenAgain");
+const fileInput = document.getElementById("fileInput");
+
+let world = null; // {entities, bounds}
+let view = { scale: 1, ox: 0, oy: 0 }; // screen = world * scale + offset (y flipped)
+
+function resizeCanvas() {
+  const rect = stage.getBoundingClientRect();
+  const dpr = window.devicePixelRatio || 1;
+  cv.width = Math.round(rect.width * dpr);
+  cv.height = Math.round(rect.height * dpr);
+  cv.style.width = rect.width + "px";
+  cv.style.height = rect.height + "px";
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  render();
+}
+window.addEventListener("resize", resizeCanvas);
+
+function worldToScreen(x, y) {
+  return [x * view.scale + view.ox, -y * view.scale + view.oy];
+}
+
+function fitToView() {
+  if (!world || !world.bounds) return;
+  const rect = stage.getBoundingClientRect();
+  const b = world.bounds;
+  const w = Math.max(b.maxX - b.minX, 1e-6);
+  const h = Math.max(b.maxY - b.minY, 1e-6);
+  const pad = 36;
+  const sx = (rect.width - pad * 2) / w;
+  const sy = (rect.height - pad * 2) / h;
+  const s = Math.min(sx, sy);
+  view.scale = s;
+  const cx = (b.minX + b.maxX) / 2;
+  const cy = (b.minY + b.maxY) / 2;
+  view.ox = rect.width / 2 - cx * s;
+  view.oy = rect.height / 2 + cy * s;
+  render();
+}
+
+function render() {
+  const rect = stage.getBoundingClientRect();
+  ctx.clearRect(0, 0, rect.width, rect.height);
+  if (!world) return;
+  const ents = world.entities;
+
+  for (const e of ents) {
+    const col = penColor(e.c ? e.c.penColor : 1);
+    ctx.strokeStyle = col;
+    ctx.fillStyle = col;
+    const lw = e.c && e.c.penWidth ? Math.max(0.6, Math.min(4, e.c.penWidth / 25)) : 0.8;
+    ctx.lineWidth = lw;
+
+    if (e.type === "sen") {
+      const [x1, y1] = worldToScreen(e.sx, e.sy);
+      const [x2, y2] = worldToScreen(e.ex, e.ey);
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      ctx.lineTo(x2, y2);
+      ctx.stroke();
+    } else if (e.type === "enko") {
+      drawEnko(e);
+    } else if (e.type === "ten") {
+      const [x, y] = worldToScreen(e.x, e.y);
+      ctx.beginPath();
+      ctx.arc(x, y, 1.6, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (e.type === "moji") {
+      drawMoji(e);
+    } else if (e.type === "solid") {
+      const pts = e.pts.map(([x, y]) => worldToScreen(x, y));
+      ctx.beginPath();
+      ctx.moveTo(pts[0][0], pts[0][1]);
+      for (let k = 1; k < pts.length; k++) ctx.lineTo(pts[k][0], pts[k][1]);
+      ctx.closePath();
+      ctx.globalAlpha = 0.55;
+      ctx.fill();
+      ctx.globalAlpha = 1;
+    } else if (e.type === "sunpou") {
+      drawSenLike(e.sen);
+      drawMoji(e.moji);
+    }
+  }
+}
+
+function drawSenLike(sen) {
+  const col = penColor(sen.c.penColor);
+  ctx.strokeStyle = col;
+  ctx.lineWidth = 0.8;
+  const [x1, y1] = worldToScreen(sen.sx, sen.sy);
+  const [x2, y2] = worldToScreen(sen.ex, sen.ey);
+  ctx.beginPath();
+  ctx.moveTo(x1, y1);
+  ctx.lineTo(x2, y2);
+  ctx.stroke();
+}
+
+function drawEnko(e) {
+  const col = penColor(e.c.penColor);
+  ctx.strokeStyle = col;
+  ctx.save();
+  const [cx, cy] = worldToScreen(e.cx, e.cy);
+  ctx.translate(cx, cy);
+  ctx.rotate(-e.tilt);
+  const rx = e.radius * view.scale;
+  const ry = e.radius * (1 - (e.flat || 0)) * view.scale;
+  ctx.beginPath();
+  if (e.fullCircle) {
+    ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+  } else {
+    // angles are in math convention (ccw, radians); screen y is flipped
+    const a0 = -e.startAng;
+    const a1 = -(e.startAng + e.arcAng);
+    ctx.ellipse(0, 0, rx, ry, 0, a0, a1, true);
+  }
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawMoji(m) {
+  if (!m.text) return;
+  const col = penColor(m.c.penColor);
+  ctx.save();
+  const [x, y] = worldToScreen(m.sx, m.sy);
+  ctx.translate(x, y);
+  ctx.rotate(-m.kakudo);
+  const h = Math.max(2, (m.sizeY || 3) * view.scale);
+  ctx.font = h.toFixed(1) + "px sans-serif";
+  ctx.fillStyle = col;
+  ctx.textBaseline = "bottom";
+  ctx.fillText(m.text, 0, 0);
+  ctx.restore();
+}
+
+/* ===================== Interaction (pan/zoom) ===================== */
+
+let dragging = false, lastX = 0, lastY = 0;
+let pinchDist = null, pinchMid = null;
+
+cv.addEventListener("pointerdown", (ev) => {
+  dragging = true;
+  lastX = ev.clientX; lastY = ev.clientY;
+  cv.setPointerCapture(ev.pointerId);
+});
+cv.addEventListener("pointermove", (ev) => {
+  if (!dragging) return;
+  const dx = ev.clientX - lastX, dy = ev.clientY - lastY;
+  lastX = ev.clientX; lastY = ev.clientY;
+  view.ox += dx; view.oy += dy;
+  render();
+});
+cv.addEventListener("pointerup", (ev) => { dragging = false; });
+cv.addEventListener("pointercancel", () => { dragging = false; });
+
+cv.addEventListener("wheel", (ev) => {
+  ev.preventDefault();
+  const rect = cv.getBoundingClientRect();
+  const mx = ev.clientX - rect.left, my = ev.clientY - rect.top;
+  const factor = Math.pow(1.0015, -ev.deltaY);
+  zoomAt(mx, my, factor);
+}, { passive: false });
+
+function zoomAt(mx, my, factor) {
+  const wx = (mx - view.ox) / view.scale;
+  const wy = -(my - view.oy) / view.scale;
+  view.scale *= factor;
+  view.ox = mx - wx * view.scale;
+  view.oy = my + wy * view.scale;
+  render();
+}
+
+// basic touch pinch support
+cv.addEventListener("touchmove", (ev) => {
+  if (ev.touches.length === 2) {
+    ev.preventDefault();
+    const t0 = ev.touches[0], t1 = ev.touches[1];
+    const dist = Math.hypot(t0.clientX - t1.clientX, t0.clientY - t1.clientY);
+    const mid = { x: (t0.clientX + t1.clientX) / 2, y: (t0.clientY + t1.clientY) / 2 };
+    const rect = cv.getBoundingClientRect();
+    if (pinchDist != null) {
+      const factor = dist / pinchDist;
+      zoomAt(mid.x - rect.left, mid.y - rect.top, factor);
+    }
+    pinchDist = dist; pinchMid = mid;
+  }
+}, { passive: false });
+cv.addEventListener("touchend", () => { pinchDist = null; });
+
+document.getElementById("zin").addEventListener("click", () => {
+  const r = cv.getBoundingClientRect();
+  zoomAt(r.width / 2, r.height / 2, 1.3);
+});
+document.getElementById("zout").addEventListener("click", () => {
+  const r = cv.getBoundingClientRect();
+  zoomAt(r.width / 2, r.height / 2, 1 / 1.3);
+});
+btnFit.addEventListener("click", fitToView);
+
+/* ===================== File loading ===================== */
+
+function showError(msg) {
+  errEl.textContent = msg;
+  errEl.classList.add("show");
+  setTimeout(() => errEl.classList.remove("show"), 6000);
+}
+
+function summarize(parser) {
+  const counts = {};
+  for (const e of parser.entities) counts[e.type] = (counts[e.type] || 0) + 1;
+  const parts = [];
+  if (counts.sen) parts.push(`線 ${counts.sen}`);
+  if (counts.enko) parts.push(`円・弧 ${counts.enko}`);
+  if (counts.ten) parts.push(`点 ${counts.ten}`);
+  if (counts.moji) parts.push(`文字 ${counts.moji}`);
+  if (counts.solid) parts.push(`ソリッド ${counts.solid}`);
+  if (counts.sunpou) parts.push(`寸法 ${counts.sunpou}`);
+  if (counts.block) parts.push(`部品 ${counts.block}`);
+  if (counts.list) parts.push(`定義 ${counts.list}`);
+  let html = `<div><b>${parts.join(" / ") || "(図形なし)"}</b></div>`;
+  if (parser._stopReason) {
+    html += `<div style="color:#e0a256; margin-top:4px;">※ 一部のみ解析（未対応の構造を検出し中断）。表示は途中までの内容です。</div>`;
+  } else {
+    html += `<div style="margin-top:4px;">解析完了</div>`;
+  }
+  html += `<div style="margin-top:4px;">部品(ブロック)の内部展開は未対応です。</div>`;
+  return html;
+}
+
+function handleFile(file) {
+  fnameEl.textContent = file.name;
+  loadingEl.classList.add("show");
+  const reader = new FileReader();
+  reader.onload = () => {
+    setTimeout(() => {
+      try {
+        const buf = reader.result;
+        const parser = new JWWParser(buf).parse();
+        world = { entities: parser.entities, bounds: parser.bounds };
+        dropEl.classList.add("hidden");
+        btnFit.style.display = "";
+        btnOpenAgain.style.display = "";
+        btnOpen.style.display = "none";
+        hud.classList.remove("hidden");
+        zoomctl.classList.remove("hidden");
+        hud.innerHTML = summarize(parser);
+        resizeCanvas();
+        fitToView();
+      } catch (e) {
+        showError(e.message || String(e));
+      } finally {
+        loadingEl.classList.remove("show");
+      }
+    }, 10);
+  };
+  reader.onerror = () => {
+    loadingEl.classList.remove("show");
+    showError("ファイルの読み込みに失敗しました。");
+  };
+  reader.readAsArrayBuffer(file);
+}
+
+btnOpen.addEventListener("click", () => fileInput.click());
+btnOpenAgain.addEventListener("click", () => fileInput.click());
+fileInput.addEventListener("change", () => {
+  if (fileInput.files && fileInput.files[0]) handleFile(fileInput.files[0]);
+});
+
+dropEl.addEventListener("click", () => fileInput.click());
+["dragenter", "dragover"].forEach(evt =>
+  dropEl.addEventListener(evt, (e) => { e.preventDefault(); dropEl.classList.add("dragover"); })
+);
+["dragleave", "drop"].forEach(evt =>
+  dropEl.addEventListener(evt, (e) => { e.preventDefault(); dropEl.classList.remove("dragover"); })
+);
+dropEl.addEventListener("drop", (e) => {
+  const f = e.dataTransfer.files && e.dataTransfer.files[0];
+  if (f) handleFile(f);
+});
+
+resizeCanvas();
+</script>
+</body>
+</html>
